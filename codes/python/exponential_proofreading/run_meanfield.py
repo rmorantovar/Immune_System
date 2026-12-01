@@ -86,7 +86,7 @@ CONFIG = dict(
     t_obs=[12.0],
     dynamics=['N_A', 'Z', 'Y', 'L_act', 'T_free', 'Pi', 'DG_dist'],
     observables=['Y', 'L_act', 'N1', 'Z', 'D_KL', 'S2', 'alpha_fit', 'DG_front', 'DG_hi', 'DG_lo', 'f_best',
-                 'N_A', 'T_free_min', 't_c', 'R', 'phi_naive', 'R_th', 'kappa'],
+                 'N_A', 'N_A_max', 'T_free_min', 't_c', 'R', 'phi_naive', 'R_th', 'kappa'],
     base=BASE,
     two_clone=TWO_CLONE,
     mode='grid',            # polyclonal repertoire: 'grid' or 'stochastic' (with seed)
@@ -106,6 +106,10 @@ PRESETS = {
     'two_stage': dict(model='two_stage', T=16.0, t_obs=[16.0],
                       recall=dict(CONFIG['recall'], with_naive=True, antigen='replay'),
                       sweep={'h0': H0_SWEEP, 'N_T0': np.logspace(3, 7, 9)}),
+    # memory-only recall: memory threshold (h0_mem, from h0 up; pi_c,mem/pi_c = (h0/h0_mem)^(1/hill)) x memory
+    # pool size; antigen control (t_c, N_A_max) and N_A, Z time courses
+    'recall_map': dict(sweep={'h0_mem': BASE['h0'] * np.logspace(0, 3, 10), 'n_mem': np.logspace(2, 6, 9)},
+                       dynamics=['N_A', 'Z', 'L_act']),
     # two-clone competition: affinity gap
     'two_clone': dict(repertoire='two_clone', sweep={'gap': [0.0, 0.5, 1.0, 2.0, 4.0]},
                       dynamics=['N_A', 'Z', 'Y', 'T_free', 'N_B_clones', 'pi_clones']),
@@ -240,7 +244,7 @@ POP_OBSERVABLES = {
     'f_best': lambda v, i: float(v['weights'][0] * v['N_B'][0, i] / np.sum(v['weights'] * v['N_B'][:, i])),
 }
 POP_ONLY = ('Z', 'D_KL', 'S2', 'alpha_fit', 'DG_hi', 'DG_lo', 'f_best')   # not defined for the naive + memory sum
-OBSERVABLES = list(POP_OBSERVABLES) + ['N_A', 'T_free_min', 't_c', 'R', 'phi_naive', 'R_th', 'kappa']
+OBSERVABLES = list(POP_OBSERVABLES) + ['N_A', 'N_A_max', 'T_free_min', 't_c', 'R', 'phi_naive', 'R_th', 'kappa']
 
 
 def response_observables(cfg, res, i, extra):
@@ -255,6 +259,8 @@ def response_observables(cfg, res, i, extra):
                     out[f'{name}_{pop}'] = f(v, i)
     if 'N_A' in want:
         out['N_A'] = float(res['N_A'][i])
+    if 'N_A_max' in want:                      # peak antigen load up to t_obs
+        out['N_A_max'] = float(np.max(res['N_A'][:i + 1]))
     if 'T_free_min' in want:
         out['T_free_min'] = float(np.min(res['T_free'][:i + 1]))
     if 't_c' in want:                          # first time the total potency reaches Z_c
@@ -397,6 +403,7 @@ def run(cfg=CONFIG, save=True):
 SWEEP_DEFAULTS = {
     'h0': H0_SWEEP,
     'n_mem': np.logspace(2, 6, 9),
+    'h0_mem': BASE['h0'] * np.logspace(0, 3, 10),
     'N_T0': np.logspace(3, 7, 9),
     't_switch': np.linspace(4.0, 8.0, 9),
     'h_max': np.logspace(2, 4, 5),

@@ -823,6 +823,65 @@ def fig_energy_dynamics(cfg, dynamics, out):
             save(f, os.path.join(out, 'energy_dynamics'), 'ABCDEF'[2 * r + k])
 
 
+def fig_recall_map(cfg, df, dynamics, out):
+    """Memory-only recall over memory threshold x memory pool size (sweep h0_mem x n_mem; the primary is the same
+    at every point). recall_map.pdf: head start of the recall in reaching Z_c, t_c(primary) - t_c(recall) (left),
+    and the recall's peak antigen load (right), over pi_c,mem/pi_c = (h0/h0_mem)^(1/hill) and n_mem.
+    recall_map_dynamics.pdf: N_A(t) and Z(t) of the primary and of the recall at the four corners of the map
+    (marked on the map). The primary's antigen follows the innate law, the recall's the feedback law, so only
+    t_c (reached before the feedback acts much) compares the two directly."""
+    b = cfg['base']
+    sub = df[np.isclose(df['t_obs'], df['t_obs'].max())]
+    H, Nm = np.sort(sub['h0_mem'].unique()), np.sort(sub['n_mem'].unique())
+    pihat = (b['h0'] / H) ** (1 / b['hill'])
+    grid = {resp: s.pivot_table(index='n_mem', columns='h0_mem', values=['t_c', 'N_A_max']).reindex(index=Nm)
+            for resp, s in sub.groupby('response')}
+    t_c0 = np.nanmean(grid['naive']['t_c'].to_numpy())
+    head = t_c0 - grid['recall']['t_c'].reindex(columns=H).to_numpy()
+    peak = np.log10(grid['recall']['N_A_max'].reindex(columns=H).to_numpy())
+    corners = [(r'$\mathrm{baseline}$', H[0], Nm[0], mfp.my_grey),
+               (r'$\mathrm{larger\ memory}$', H[0], Nm[-1], mfp.my_blue),
+               (r'$\mathrm{lower\ threshold}$', H[-1], Nm[0], mfp.my_orange),
+               (r'$\mathrm{both}$', H[-1], Nm[-1], mfp.my_purple)]
+
+    fig, axs = plt.subplots(1, 2, figsize=(15, 5.8), gridspec_kw=dict(left=.08, right=.95, bottom=.16, top=.9, wspace=.35))
+    vmax = np.nanmax(np.abs(head))
+    for ax, Zg, cmap, label, kw in ((axs[0], head, 'RdBu_r', r'$t_c^{\mathrm{primary}} - t_c^{\mathrm{recall}}$',
+                                     dict(vmin=-vmax, vmax=vmax)),
+                                    (axs[1], peak, 'viridis', r'$\log_{10} \max_t N_A^{\mathrm{recall}}$', {})):
+        mesh = ax.pcolormesh(pihat, Nm, Zg, shading='nearest', cmap=cmap, **kw)
+        fig.colorbar(mesh, ax=ax).set_label(label, fontsize=20)
+        for _, h, n, c in corners:
+            ax.plot((b['h0'] / h) ** (1 / b['hill']), n, 'o', ms=12, mfc=c, mec='k', mew=1.5)
+        ax.set_xscale('log')
+        ax.set_yscale('log')
+        ax.set_xlabel(r'$\hat \pi_c = \pi_c^{\mathrm{mem}} / \pi_c$', fontsize=22)
+        ax.set_ylabel(r'$n_{\mathrm{mem}}$', fontsize=22)
+        ax.tick_params(axis='both', labelsize=16)
+    if np.nanmin(head) < 0 < np.nanmax(head):
+        axs[0].contour(pihat, Nm, head, levels=[0], colors='k', linewidths=1.5)   # recall as fast as the primary
+    save(fig, out, 'recall_map')
+
+    fig, axs = plt.subplots(1, 2, figsize=(14, 5.5), gridspec_kw=dict(left=.08, right=.97, bottom=.15, top=.9, wspace=.25))
+    d0 = find_dynamics(dynamics, {'h0_mem': H[0], 'n_mem': Nm[0]}, 'naive')
+    axs[0].plot(d0['t'], d0['N_A'], color='k', lw=3, label=r'$\mathrm{primary}$')
+    axs[1].plot(d0['t'], np.where(d0['Z_naive'] > 1e-2, d0['Z_naive'], np.nan), color='k', lw=3)
+    for lab, h, n, c in corners:
+        d = find_dynamics(dynamics, {'h0_mem': h, 'n_mem': n}, 'recall')
+        axs[0].plot(d['t'], d['N_A'], color=c, lw=3, label=lab)
+        axs[1].plot(d['t'], np.where(d['Z_memory'] > 1e-2, d['Z_memory'], np.nan), color=c, lw=3)
+    axs[1].axhline(b['Z_c'], color='grey', ls='--', lw=1)
+    for ax, ylab in zip(axs, (r'$N_A(t)$', r'$Z(t)$')):
+        ax.set_yscale('log')
+        ax.set_xlim(0, cfg['T'])
+        ax.set_xlabel(r'$t$', fontsize=22)
+        ax.set_ylabel(ylab, fontsize=22)
+        ax.tick_params(axis='both', labelsize=16)
+        ax.set_box_aspect(1 / GOLDEN)
+    axs[0].legend(fontsize=13, loc='upper left')
+    save(fig, out, 'recall_map_dynamics')
+
+
 def manuscript_figures(cfg, df, dynamics, out):
     """The legacy figure set that matches this run's configuration (nothing if none applies)."""
     rec, sweep = cfg['recall'], list(cfg['sweep'])
@@ -832,6 +891,9 @@ def manuscript_figures(cfg, df, dynamics, out):
         fig_potency(cfg, df, out)
     if recall and rec['with_naive'] and set(sweep) == {'h0', 'n_mem'} and 'N_B_clones' in cfg['dynamics']:
         fig_boost(cfg, df, dynamics, out)
+    if (recall and not rec['with_naive'] and set(sweep) == {'h0_mem', 'n_mem'}
+            and {'N_A', 'Z'} <= set(cfg['dynamics']) and 't_c' in df and 'N_A_max' in df):
+        fig_recall_map(cfg, df, dynamics, out)
     if cfg['repertoire'] == 'two_clone' and len(sweep) == 1 and 'N_B_clones' in cfg['dynamics']:
         fig_two_clone(cfg, df, dynamics, out)
     if (not sweep and cfg['repertoire'] == 'polyclonal'
